@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import os
+from starlette.concurrency import run_in_threadpool
 from typing import List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
@@ -56,14 +57,22 @@ async def upload_files(
     errors = []
 
     MAX_UPLOAD_SIZE = int(os.environ.get("MAX_UPLOAD_SIZE_MB", 100)) * 1024 * 1024
+    if len(files) > 10:
+        raise HTTPException(413, "Upload at most ten files.")
+    remaining = MAX_UPLOAD_SIZE
     for file in files:
         try:
-            content = await file.read()
-            if len(content) > MAX_UPLOAD_SIZE:
-                raise ValueError(f"File size ({round(len(content)/(1024*1024), 1)}MB) exceeds maximum limit of {MAX_UPLOAD_SIZE//(1024*1024)}MB.")
+            content = await file.read(remaining + 1)
+            if len(content) > remaining:
+                raise HTTPException(413, "Upload exceeds the combined size limit.")
+            remaining -= len(content)
             filename = file.filename or "untitled"
-            res = process_and_register_file(session, filename, content)
+            if len(filename) > 200 or any(c in "/\\:" or ord(c) < 32 for c in filename):
+                raise ValueError("Invalid filename")
+            res = await run_in_threadpool(process_and_register_file, session, filename, content)
             results.append(res)
+        except HTTPException:
+            raise
         except Exception as exc:
             errors.append({"filename": file.filename or "unknown", "error": str(exc)})
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import io
+import base64
 import json
 from datetime import datetime
 from typing import Any, Optional
@@ -8,7 +8,8 @@ import numpy as np
 import pandas as pd
 
 from backend.session.state import SessionState
-from modules.ingestion import parse_uploaded_file, compute_metadata
+from modules.ingestion import compute_metadata
+from modules.jobs import run_job, unpack_frame
 
 
 def to_json_compatible(obj: Any) -> Any:
@@ -49,13 +50,6 @@ def sanitize_dataframe_for_json(df: pd.DataFrame) -> list[dict[str, Any]]:
         record = {str(col): to_json_compatible(val) for col, val in zip(columns, row)}
         records.append(record)
     return records
-
-
-class UploadFileAdapter(io.BytesIO):
-    """Named byte stream for file parsers."""
-    def __init__(self, name: str, data: bytes):
-        super().__init__(data)
-        self.name = name
 
 
 def make_sales_sample() -> pd.DataFrame:
@@ -110,8 +104,13 @@ def process_and_register_file(
     filename: str,
     file_bytes: bytes,
 ) -> dict[str, Any]:
-    adapter = UploadFileAdapter(filename, file_bytes)
-    df, meta, data_type = parse_uploaded_file(adapter)
+    try:
+        parsed = run_job({"operation": "upload", "name": filename,
+                          "content": base64.b64encode(file_bytes).decode()})
+        df = unpack_frame(parsed["frame"]) if parsed["frame"] is not None else None
+        meta, data_type = parsed["meta"], parsed["kind"]
+    except Exception:
+        raise ValueError("Invalid or unsupported file, or isolated parser unavailable.") from None
 
     if data_type == "dataframe" and df is not None:
         session.register_dataset(filename, df, source=filename, meta=meta)

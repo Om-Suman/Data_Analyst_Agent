@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+import operator
 from typing import Any, Optional
 import pandas as pd
 import numpy as np
@@ -243,11 +245,7 @@ def transform_column(session: SessionState, req: dict[str, Any]) -> dict[str, An
         # Target column is col if specified, or new_name
         dest_col = col if (col and op == "math_expr") else (new_name or col or "new_col")
         try:
-            # Use pd.eval() which only permits arithmetic, comparisons, and
-            # boolean operators on column names — no attribute access, no
-            # function calls, no class introspection.  This is safe against
-            # sandbox-escape attacks like ().__class__.__bases__[0].__subclasses__().
-            result_series = pd.eval(expr, local_dict={"df": df_copy}, engine="python")
+            result_series = calculate(expr, df_copy)
             df_copy[dest_col] = result_series
             msg = f"Evaluated expression '{expr}' into column '{dest_col}'"
         except Exception as e:
@@ -267,3 +265,46 @@ def transform_column(session: SessionState, req: dict[str, Any]) -> dict[str, An
         "columns": list(df_copy.columns),
         "sample_preview": preview,
     }
+
+def calculate(expr, frame):
+    """Evaluate a small arithmetic grammar without dynamic Python dispatch."""
+    if len(expr) > 1024:
+        raise ValueError("Expression too long")
+    tree = ast.parse(expr.strip(), mode="eval")
+    if sum(1 for _ in ast.walk(tree)) > 100:
+        raise ValueError("Expression too complex")
+    binary = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+              ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
+              ast.BitAnd: operator.and_, ast.BitOr: operator.or_}
+    comparisons = {ast.Gt: operator.gt, ast.GtE: operator.ge, ast.Lt: operator.lt,
+                   ast.LtE: operator.le, ast.Eq: operator.eq, ast.NotEq: operator.ne}
+    functions = {"log": np.log, "log10": np.log10, "sqrt": np.sqrt, "abs": np.abs,
+                 "exp": np.exp, "round": np.round, "sin": np.sin, "cos": np.cos}
+
+    def visit(node):
+        if isinstance(node, ast.Constant) and type(node.value) in (float, int):
+            return float(node.value)
+        if isinstance(node, ast.Name):
+            name = node.id
+        elif (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
+              and node.value.id == "df" and isinstance(node.slice, ast.Constant)):
+            name = node.slice.value
+        elif isinstance(node, ast.BinOp) and type(node.op) in binary:
+            return binary[type(node.op)](visit(node.left), visit(node.right))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+            return np.power(visit(node.left), visit(node.right))
+        elif isinstance(node, ast.Compare) and len(node.ops) == 1 and type(node.ops[0]) in comparisons:
+            return comparisons[type(node.ops[0])](visit(node.left), visit(node.comparators[0]))
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            value = visit(node.operand)
+            return -value if isinstance(node.op, ast.USub) else value
+        elif isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords:
+            function = ast.unparse(node.func)
+            if function.removeprefix("np.") in functions:
+                return functions[function.removeprefix("np.")](visit(node.args[0]))
+            raise ValueError("Unsupported function")
+        else:
+            raise ValueError("Unsupported expression")
+        return pd.to_numeric(frame[name], errors="raise")
+
+    return visit(tree.body)

@@ -1,11 +1,11 @@
 # ==========================================
 # Stage 1: Build the React Frontend
 # ==========================================
-FROM node:18-alpine AS frontend-builder
+FROM node:22-alpine AS frontend-builder
 WORKDIR /app/frontend
 
 COPY frontend/package*.json ./
-RUN npm install
+RUN npm ci
 
 COPY frontend/ ./
 RUN npm run build
@@ -13,7 +13,7 @@ RUN npm run build
 # ==========================================
 # Stage 2: Production Python Backend
 # ==========================================
-FROM python:3.10-slim
+FROM python:3.11-slim AS worker
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -23,7 +23,7 @@ ENV PYTHONUNBUFFERED=1 \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
     libgl1 \
-    curl \
+    libseccomp2 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -32,9 +32,12 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy backend application and analytics modules
-COPY backend ./backend
 COPY modules ./modules
+RUN useradd --create-home --uid 10001 agent
+USER 10001
+
+FROM worker AS production
+COPY backend ./backend
 
 # Copy compiled frontend dist assets from Stage 1 into frontend/dist
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist

@@ -26,28 +26,17 @@ import {
   PinnedDashboardResponse,
 } from "../types";
 
-// Generate or retrieve persistent browser session ID
-function getSessionId(): string {
-  let sid = localStorage.getItem("data_agent_session_id");
-  if (!sid) {
-    sid = "sess_" + Math.random().toString(36).substring(2, 11);
-    localStorage.setItem("data_agent_session_id", sid);
-  }
-  return sid;
-}
+export const api = axios.create({ baseURL: "/api" });
 
-export const api = axios.create({
-  baseURL: "/api",
-});
-
-// Attach dynamic session ID and handle FormData Content-Type automatically
-api.interceptors.request.use((config) => {
-  if (config.headers) {
-    config.headers.set("X-Session-ID", getSessionId());
-    if (config.data instanceof FormData) {
-      config.headers.delete("Content-Type");
-    }
-  }
+// Serialize the first cookie handshake so concurrent startup requests share a session.
+let ready: Promise<unknown> | undefined;
+api.interceptors.request.use(async (config) => {
+  ready ??= axios.get("/api/config").catch((error) => {
+    ready = undefined;
+    throw error;
+  });
+  await ready;
+  if (config.data instanceof FormData) config.headers.delete("Content-Type");
   return config;
 });
 

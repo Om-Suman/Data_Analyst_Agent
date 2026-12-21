@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import requests
+from modules.llm_client import _resolve_api_key
 from fastapi import APIRouter, Depends, HTTPException
 from backend.api.deps import get_current_session
 from backend.session.state import SessionState
@@ -23,8 +24,8 @@ def get_config(session: SessionState = Depends(get_current_session)):
     cfg = session.config
     key = cfg.get("groq_api_key", "")
     return ConfigResponse(
-        has_api_key=bool(key and key.strip()),
-        api_key_masked=_mask_api_key(key),
+        has_api_key=bool(_resolve_api_key(key)),
+        api_key_masked=_mask_api_key(key) if key or not _resolve_api_key() else "Server managed",
         primary_model=cfg.get("primary_model", "qwen/qwen3.8-27b"),
         fallback_model=cfg.get("fallback_model", "openai/gpt-oss-120b"),
         theme=cfg.get("theme", "light"),
@@ -75,7 +76,7 @@ def reset_session(session: SessionState = Depends(get_current_session)):
 
 @router.get("/config/connection")
 def check_connection(session: SessionState = Depends(get_current_session)):
-    key = session.config.get("groq_api_key", "").strip()
+    key = _resolve_api_key(session.config.get("groq_api_key"))
     if not key:
         raise HTTPException(status_code=400, detail="Save an API key before testing the connection.")
     try:

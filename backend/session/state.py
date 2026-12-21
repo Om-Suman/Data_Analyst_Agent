@@ -13,7 +13,7 @@ from typing import Any, Optional
 import pandas as pd
 
 
-from modules.llm_client import _resolve_api_key
+import secrets
 
 
 class SessionState:
@@ -36,7 +36,7 @@ class SessionState:
 
         # Configuration defaults
         self.config: dict[str, Any] = {
-            "groq_api_key": _resolve_api_key(),
+            "groq_api_key": "",
             "primary_model": os.environ.get("PRIMARY_MODEL", "qwen/qwen3.8-27b"),
             "fallback_model": os.environ.get("FALLBACK_MODEL", "openai/gpt-oss-120b"),
             "theme": "light",
@@ -277,6 +277,7 @@ class SessionState:
 
     def reset(self):
         with self._lock:
+            self.config["groq_api_key"] = ""
             self.datasets.clear()
             self.active_dataset = None
             self.dataset_versions.clear()
@@ -307,35 +308,29 @@ class SessionManager:
         max_sessions = int(os.environ.get("MAX_SESSIONS", 50))
         expired = [
             sid for sid, sess in self._sessions.items()
-            if sid != "default" and (now - sess.last_accessed).total_seconds() > ttl_seconds
+            if (now - sess.last_accessed).total_seconds() > ttl_seconds
         ]
         for sid in expired:
             del self._sessions[sid]
 
         if len(self._sessions) > max_sessions:
             non_default = sorted(
-                [(sid, s.last_accessed) for sid, s in self._sessions.items() if sid != "default"],
+                [(sid, s.last_accessed) for sid, s in self._sessions.items()],
                 key=lambda x: x[1]
             )
             to_evict = non_default[:len(self._sessions) - max_sessions]
             for sid, _ in to_evict:
                 del self._sessions[sid]
 
-    def get_session(self, session_id: str = "default") -> SessionState:
+    def browser_session(self, token, principal):
         with self._manager_lock:
             self._cleanup_expired_sessions()
-            sid = session_id.strip() if session_id and session_id.strip() else "default"
-            if sid not in self._sessions:
-                self._sessions[sid] = SessionState(session_id=sid)
-            return self._sessions[sid]
-
-    def remove_session(self, session_id: str) -> bool:
-        with self._manager_lock:
-            if session_id in self._sessions:
-                del self._sessions[session_id]
-                return True
-            return False
-
-
-def get_session(session_id: str = "default") -> SessionState:
-    return SessionManager().get_session(session_id)
+            sid = (principal, token)
+            if token and sid in self._sessions:
+                session = self._sessions[sid]
+            else:
+                token = secrets.token_urlsafe(32)
+                session = SessionState(token)
+                self._sessions[(principal, token)] = session
+            session.touch()
+            return session

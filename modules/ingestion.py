@@ -12,6 +12,33 @@ from datetime import datetime
 from pathlib import Path
 
 
+def validate_upload(stream):
+    import zipfile
+    ext = Path(stream.name).suffix.lower()
+    signatures = {
+        ".pdf": b"%PDF-", ".png": b"\x89PNG\r\n\x1a\n", ".jpg": b"\xff\xd8\xff",
+        ".jpeg": b"\xff\xd8\xff", ".xls": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+        ".sqlite": b"SQLite format 3\x00", ".db": b"SQLite format 3\x00",
+        ".docx": b"PK\x03\x04", ".xlsx": b"PK\x03\x04",
+    }
+    head = stream.read(8192)
+    if ext in signatures:
+        if not head.startswith(signatures[ext]):
+            raise ValueError("File signature mismatch")
+    elif ext not in {".csv", ".txt", ".json"} or (
+        b"\x00" in head and not head.startswith((b"\xff\xfe", b"\xfe\xff"))
+    ):
+        raise ValueError("Invalid text file")
+    if ext in {".docx", ".xlsx"}:
+        with zipfile.ZipFile(stream) as z:
+            required = "word/document.xml" if ext == ".docx" else "xl/workbook.xml"
+            if required not in z.namelist() or len(z.filelist) > 4096 or sum(
+                item.file_size for item in z.filelist
+            ) > 256 << 20:
+                raise ValueError("Invalid or oversized Office archive")
+    stream.seek(0)
+
+
 def detect_encoding(file_bytes: bytes) -> str:
     result = chardet.detect(file_bytes)
     return result.get("encoding", "utf-8") or "utf-8"
@@ -125,11 +152,12 @@ def load_sqlite(file) -> dict[str, pd.DataFrame]:
         tmp.write(raw)
         tmp_path = tmp.name
     try:
-        conn = sqlite3.connect(tmp_path)
+        conn = sqlite3.connect(Path(tmp_path).as_uri() + "?mode=ro&immutable=1", uri=True)
+        conn.execute("PRAGMA trusted_schema=OFF")
         tables = pd.read_sql("SELECT name FROM sqlite_master WHERE type='table'", conn)
         result = {}
         for table in tables["name"]:
-            result[table] = pd.read_sql(f"SELECT * FROM [{table}]", conn)
+            result[table] = pd.read_sql('SELECT * FROM "' + table.replace('"', '""') + '"', conn)
         conn.close()
     finally:
         os.unlink(tmp_path)
@@ -176,7 +204,7 @@ def parse_uploaded_file(file) -> tuple[pd.DataFrame | None, dict, str]:
             content = "\n".join(paragraphs + table_rows)
             return None, {"type": "text", "content": content}, "text"
         elif suffix == "pdf":
-            import fitz
+            import pymupdf as fitz
             raw = file.read()
             with fitz.open(stream=raw, filetype="pdf") as doc:
                 content = "\n".join(page.get_text() for page in doc)
@@ -185,7 +213,9 @@ def parse_uploaded_file(file) -> tuple[pd.DataFrame | None, dict, str]:
             from PIL import Image
             import pytesseract
             img = Image.open(file)
-            content = pytesseract.image_to_string(img)
+            if img.width * img.height > 25_000_000:
+                raise ValueError("Image exceeds pixel limit")
+            content = pytesseract.image_to_string(img, timeout=20)
             return None, {"type": "text", "content": content}, "text"
         else:
             raise ValueError(f"Unsupported file type: {suffix}")

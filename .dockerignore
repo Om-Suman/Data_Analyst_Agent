@@ -15,3 +15,10 @@ Diagrams
 *.md
 tests
 backend/tests
+tmp
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/secrets.toml
+**/.npmrc

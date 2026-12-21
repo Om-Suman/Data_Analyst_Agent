@@ -18,7 +18,7 @@ class ConfigResponse(BaseModel):
 
 
 class ConfigUpdateRequest(BaseModel):
-    groq_api_key: Optional[str] = None
+    groq_api_key: Optional[str] = Field(None, max_length=512, pattern=r"^[ -~]*$", repr=False)
     primary_model: Optional[str] = None
     fallback_model: Optional[str] = None
     theme: Optional[str] = None

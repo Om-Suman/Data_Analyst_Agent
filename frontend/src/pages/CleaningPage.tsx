@@ -522,7 +522,7 @@ export const CleaningPage: React.FC = () => {
                     placeholder={`e.g. ${selectedColumn} * 1.18 or np.log(${selectedColumn})`}
                     className="w-full bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 font-mono text-slate-900 dark:text-slate-200 focus:outline-none focus:border-emerald-500"
                   />
-                  <p className="text-[11px] text-slate-400 mt-1">Available namespace: column names, <code>np</code>, <code>pd</code></p>
+                  <p className="text-[11px] text-slate-400 mt-1">Use numeric columns and functions such as <code>np.log</code> or <code>np.sqrt</code>.</p>
                 </div>
               )}
 

@@ -10,6 +10,7 @@ import plotly.graph_objects as go
 from backend.session.state import SessionState
 from backend.services.dataset_service import sanitize_dataframe_for_json
 from modules.langchain_query import run_routed_query
+from backend.services.document_service import query_document
 
 
 def _serialize_execution_results(exec_results: list, code_blocks: Optional[list[str]] = None) -> list[dict[str, Any]]:
@@ -122,6 +123,7 @@ def execute_ai_query(
         ],
         max_tokens=effective_max_tokens,
         document_name=active_name if is_document else None,
+        document_handler=lambda: query_document(session, question, active_name, effective_max_tokens),
     )
 
     code_blocks = raw_result.get("code_blocks", [])

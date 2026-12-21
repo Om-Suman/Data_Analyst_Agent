@@ -88,7 +88,20 @@ def validate_code(code: str) -> tuple[bool, str]:
 
     # AST parse check
     try:
-        ast.parse(code)
+        tree = ast.parse(code)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal)):
+                return False, "Unsupported statement"
+            if isinstance(node, ast.Attribute) and (
+                node.attr.startswith(("_", "read_")) or node.attr in {
+                    "eval", "query", "load", "save", "savefig", "system", "popen",
+                    "to_pickle", "to_csv", "to_excel", "to_sql", "write_html",
+                    "write_image", "fromfile", "tofile", "io", "os", "sys",
+                }
+            ):
+                return False, "Unsupported attribute"
+            if isinstance(node, ast.Name) and node.id.startswith("__"):
+                return False, "Unsupported identifier"
     except SyntaxError as e:
         return False, f"Syntax error: {e}"
 
@@ -118,8 +131,8 @@ def clean_code(code: str) -> str:
     return code.strip()
 
 
-def execute_code(code: str, df: pd.DataFrame, timeout: int = 30) -> ExecutionResult:
-    """Execute code safely and capture all outputs."""
+def _execute_in_worker(code: str, df: pd.DataFrame, timeout: int = 30) -> ExecutionResult:
+    """Called only after the worker has applied kernel restrictions."""
     result = ExecutionResult()
     code = clean_code(code)
 
@@ -174,9 +187,25 @@ def execute_code(code: str, df: pd.DataFrame, timeout: int = 30) -> ExecutionRes
         elif isinstance(val, pd.DataFrame) and var_name != "df":
             result.dataframes[var_name] = val
 
-    result.locals = {
-        k: v for k, v in exec_globals.items()
-        if not k.startswith("_") and k not in ALLOWED_GLOBALS
-    }
+    return result
 
+
+def execute_code(code: str, df: pd.DataFrame, timeout: int = 30) -> ExecutionResult:
+    from modules.jobs import run_job, pack_frame, unpack_frame
+
+    result = ExecutionResult()
+    if len(code) > 65536:
+        result.error = "Analysis code exceeds the size limit."
+        return result
+    try:
+        data = run_job({"operation": "analysis", "code": code, "frame": pack_frame(df)}, timeout)
+        result.stdout = data["stdout"]
+        result.error = data["error"]
+        result.execution_time = data["seconds"]
+        result.dataframes = {k: unpack_frame(v) for k, v in data["tables"].items()}
+        result.figures = [go.Figure(spec) for spec in data["figures"]]
+        result.mpl_figures = data["plots"]
+        result.success = data["success"]
+    except Exception:
+        result.error = "Isolated analysis failed or exceeded its limits. Check worker availability."
     return result

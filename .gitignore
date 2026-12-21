@@ -44,6 +44,7 @@ reports/
 *.csv
 *.xlsx
 *.json
+!frontend/package-lock.json
 !package.json
 !tsconfig*.json
 *.db

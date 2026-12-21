@@ -34,7 +34,8 @@ def get_ai_business_insights(session: SessionState, max_tokens: Optional[int] = 
     if df is None:
         raise ValueError("No active dataset.")
 
-    api_key = session.config.get("groq_api_key", "")
+    from modules.llm_client import _resolve_api_key
+    api_key = _resolve_api_key(session.config.get("groq_api_key"))
     if not api_key:
         raise ValueError("Groq API key is not configured. Please set your API key in Settings.")
 

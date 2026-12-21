@@ -2,6 +2,7 @@
 AI Query Engine
 Translates natural language into Pandas code and executes it safely.
 """
+import json
 import pandas as pd
 import numpy as np
 from typing import Any, Optional
@@ -99,38 +100,23 @@ def build_context(df: pd.DataFrame, question: str, history: list = None) -> str:
     cat_cols = df.select_dtypes(include="object").columns.tolist()
     date_cols = df.select_dtypes(include=["datetime64"]).columns.tolist()
 
-    # Sample data (first 5 rows, no more)
-    sample_str = df.head(5).to_string(max_cols=15)
-
-    # Stats only for numeric
-    stats_str = ""
-    if numeric_cols:
-        stats_str = df[numeric_cols[:10]].describe().round(2).to_string()
-
-    # Conversation context
-    history_str = ""
-    if history:
-        history_str = "\n\nPrevious Q&A (last 3):\n"
-        for entry in history[-3:]:
-            history_str += f"Q: {entry['question']}\nA: {entry['result_summary'][:300]}\n\n"
-
-    return f"""DATASET INFO:
-- Shape: {df.shape[0]:,} rows × {df.shape[1]} columns
-- Numeric columns ({len(numeric_cols)}): {', '.join(numeric_cols[:10])}
-- Categorical columns ({len(cat_cols)}): {', '.join(cat_cols[:10])}
-- Date columns ({len(date_cols)}): {', '.join(date_cols)}
-- Missing values: {df.isnull().sum().sum():,}
-
-SAMPLE DATA (first 5 rows):
-{sample_str}
-
-STATISTICAL SUMMARY:
-{stats_str}
-{history_str}
-
-USER QUESTION: {question}
-
-Generate Python code to answer this question. The app will execute the code and generate final insights afterward."""
+    # Send schema and aggregates. Raw sample values may include instructions or PII.
+    return json.dumps({
+        "question": question,
+        "untrusted_dataset": {
+            "shape": df.shape,
+            "numeric": numeric_cols[:50],
+            "categorical": cat_cols[:50],
+            "dates": date_cols[:50],
+            "other_columns": list(df.columns[:50]),
+            "missing": int(df.isna().sum().sum()),
+            "statistics": df[numeric_cols[:10]].describe().round(2).to_string() if numeric_cols else "",
+        },
+        "untrusted_history": [
+            {"question": item["question"][:500], "summary": item["result_summary"][:300]}
+            for item in (history or [])[-3:]
+        ],
+    }, ensure_ascii=False, default=str)
 
 
 def build_repair_prompt(

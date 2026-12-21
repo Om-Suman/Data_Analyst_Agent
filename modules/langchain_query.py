@@ -7,9 +7,8 @@ import re
 import pandas as pd
 
 from modules.executor import execute_code
-from modules.llm_client import extract_json, extract_python_code, query_llm, _DEPLETED_KEYS, _resolve_api_key
+from modules.llm_client import extract_json, extract_python_code, query_llm, _DEPLETED_KEYS, _resolve_api_key, key_id
 from modules.anomaly_detection import detect_iqr, detect_isolation_forest, detect_zscore
-from modules.document_rag import answer_document_question
 from modules.forecasting import (
     exponential_smoothing_forecast,
     linear_trend_forecast,
@@ -131,7 +130,7 @@ Input type: {schema}
 Available columns: {available_columns}"""
 
     resolved_key = _resolve_api_key()
-    if not LANGCHAIN_AVAILABLE or not resolved_key or resolved_key in _DEPLETED_KEYS:
+    if not LANGCHAIN_AVAILABLE or not resolved_key or key_id(resolved_key) in _DEPLETED_KEYS:
         return {**fallback, "routing_source": "heuristic", "routing_model": "none"}
 
     try:
@@ -275,7 +274,7 @@ def _build_codegen_chain():
 
 def _generate_code(df: pd.DataFrame, question: str, history: list | None, max_tokens: int):
     resolved_key = _resolve_api_key()
-    if not resolved_key or resolved_key in _DEPLETED_KEYS:
+    if not resolved_key or key_id(resolved_key) in _DEPLETED_KEYS:
         return ("❌ LLM is not working right now. Please configure your API key in Settings.", "none", False)
 
     prompt_text = build_context(df, question, history)
@@ -424,6 +423,7 @@ def run_routed_query(
     history: list | None = None,
     max_tokens: int = 2048,
     document_name: str | None = None,
+    document_handler=None,
 ) -> dict:
     """Route a question before either calling a trusted tool or generating code.
 
@@ -459,7 +459,9 @@ def run_routed_query(
         if intent == "document_qa":
             if not document_name:
                 raise ValueError("Document questions require an active text document.")
-            document_result = answer_document_question(question, document_name, max_tokens=max_tokens)
+            if document_handler is None:
+                raise ValueError("A session document handler is required.")
+            document_result = document_handler()
             result.update(
                 insights=document_result["answer"],
                 llm_response=document_result["answer"],

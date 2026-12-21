@@ -85,7 +85,7 @@ export const SettingsPage: React.FC = () => {
   const handleResetSession = async () => {
     if (
       !window.confirm(
-        "Reset workspace? This clears uploaded datasets, query history, and pinned charts from this session.",
+        "Reset workspace? This clears uploaded datasets, query history, pinned charts, and the API key saved in this session.",
       )
     )
       return;
@@ -322,7 +322,7 @@ export const SettingsPage: React.FC = () => {
       </div>
       <section className="space-y-3 border-t border-slate-200 pt-5 dark:border-slate-700" aria-labelledby="workspace-reset">
         <h3 id="workspace-reset" className="font-semibold">Reset workspace</h3>
-        <p className="text-sm text-slate-600 dark:text-slate-300">This clears uploaded datasets, query history, and pinned charts from this session.</p>
+        <p className="text-sm text-slate-600 dark:text-slate-300">This clears uploaded datasets, query history, pinned charts, and the API key saved in this session.</p>
         <button type="button" disabled={saving || checking || resetting} onClick={handleResetSession} className="flex min-h-11 items-center gap-2 rounded-xl border border-rose-300 px-4 text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950">
           <RotateCcw className="h-4 w-4" />
           {resetting ? "Resetting workspace…" : "Reset workspace session"}

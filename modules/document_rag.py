@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from difflib import SequenceMatcher
 import re
+import json
 from typing import Optional, Any
 
 from modules.llm_client import query_llm
@@ -230,12 +231,8 @@ def answer_document_question(
         }
 
     context = _format_context(retrieved_chunks)
-    user_prompt = f"""QUESTION:
-{question}
-
-CONTEXT:
-{context}
-"""
+    user_prompt = json.dumps({"question": question, "untrusted_document": context},
+                             ensure_ascii=False)
 
     response, model_used = query_llm(
         system_prompt=DOCUMENT_SYSTEM_PROMPT,

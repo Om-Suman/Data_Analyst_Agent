@@ -74,7 +74,8 @@ Powered by a **FastAPI** backend, **React 18 + Vite + TypeScript** frontend, and
 
 ### 1. Prerequisites
 - Python 3.10+
-- Node.js 18+ and npm
+- Node.js 22 and npm
+- Linux with Landlock ABI 3+, libseccomp2, and Python packages under /usr, or Docker Desktop running Linux containers on Windows and macOS
 
 ### 2. Setup & Installation
 
@@ -93,8 +94,12 @@ pip install -r requirements.txt
 
 # Install React frontend dependencies
 cd frontend
-npm install
+npm ci
 cd ..
+
+# On Windows and macOS, build the local worker before uploads or AI analysis.
+# Repeat after changing modules or Python dependencies.
+docker build --target worker -t data-agent-worker:local .
 ```
 
 ---
@@ -193,11 +198,22 @@ DataAnalystAgent/
 
 ## 🔒 Security Architecture
 
-- **AST Security Barrier**: Submitted Python scripts are parsed into an Abstract Syntax Tree (AST) to detect and block forbidden AST nodes (`Import`, `ImportFrom`, attribute access to private/dunder members, dangerous built-ins).
-- **Restricted Namespace**: Code runs inside a restricted global namespace allowing only safe packages (`pandas`, `numpy`, `plotly`, `math`, `datetime`, `re`, `json`, `scikit-learn`).
-- **DataFrame Immutability**: Code executions operate on deep copies of in-memory DataFrames to prevent accidental destructive state corruption.
-- **Key Masking**: Groq API keys are securely stored in backend memory sessions and masked in API responses (`****...tKdB`).
-- **SQL Sanitization**: In-memory SQL execution allows only read-only `SELECT` queries, explicitly blocking destructive statements (`DROP`, `DELETE`, `TRUNCATE`, `ALTER`, `UPDATE`, `INSERT`).
+### Local operation
+
+Use the loopback interface for local development. Set a Groq key in Settings or inject `GROQ_API_KEY` into the backend process. The server no longer searches for dotenv files. Session reset clears the user key. A managed key, when present, remains available. API clients must preserve the cookie issued by the server. The old session ID header is ignored. In-memory sessions require a single application process and replica or sticky routing.
+
+Each analysis and upload runs in a fresh Linux process with a clean environment, CPU and memory limits, a wall timeout, and JSON input and output. Landlock restricts filesystem access and seccomp restricts system calls, including networking. Analysis cannot launch programs. Parsing can launch Tesseract and write to a private temporary directory. Never mount the Docker socket into the production app. Windows and macOS start a disposable local Linux container for each job. Linux deployments use the kernel controls directly inside the application container. Unsupported kernels fail closed. Test the runtime on the target host before switching traffic.
+
+Upload up to 10 files per request with a combined default limit of 100 MiB, adjustable via `MAX_UPLOAD_SIZE_MB`. Office archives have a 256 MiB expansion cap and images are limited to 25 million pixels. Worker responses above 128 MiB are rejected. DataFrames cross the process boundary as JSON, which can change extension types, precision and index metadata.
+
+Dataset and document fields are untrusted. AI requests can send schema, aggregate statistics, document excerpts, history and result previews to Groq. Review data permissions before using AI features. Prompt instructions cannot guarantee factual answers or prevent all manipulation. The worker restrictions apply independently to initial and repaired code. Column arithmetic supports numeric columns, df["column name"], comparisons and selected NumPy functions.
+
+### Azure production setup
+
+1. Enable Container Apps built-in authentication with Microsoft Entra ID and require authentication for all paths. Restrict access to the intended users. The backend relies on the platform to verify and inject the principal header. Prevent direct access to the backend port outside the proxy.
+2. Enable the app's system-assigned identity and grant it Key Vault Secrets User access to the Groq secret and pull access to the registry. Configure the registry to use managed identity. Use a versionless Key Vault secret URI.
+3. Configure a GitHub OIDC federated credential for the production environment. Give the deployment identity only the required registry push and app update permissions. Set GitHub environment variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and `GROQ_KEY_VAULT_SECRET_URI`. Protect the production environment and main branch. After migration, revoke obsolete credentials and remove the previous GitHub secrets.
+4. The workflow scans for secrets, audits packages, checks Python code and the container, and runs tests without network access. Only a verified main image proceeds to Azure. The workflow checks authentication, configures the Key Vault reference, and sets `REQUIRE_AZURE_AUTH=1`. Verify a sample upload, a chart and session reset on a staging revision before production rollout.
 
 ---
 
