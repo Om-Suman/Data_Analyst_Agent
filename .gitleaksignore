@@ -1,0 +1,6 @@
+# Synthetic masking fixtures, scoped to their original commits and lines.
+ffde7003f6c8cf6c73b321cb9c49e00b3836e3ea:backend/tests/test_api_endpoints.py:generic-api-key:24
+26aa4919544a43817c6cd7c50e14e0f02aeae8a8:backend/tests/test_api_endpoints.py:generic-api-key:24
+# Owner confirmed revocation or rotation. No paths, patterns or current values excluded.
+288606cb5872dcdceec5453536600ec6928349d0:.streamlit/secrets.toml:generic-api-key:1
+53155eeb41c8e33da0bbdcf717b052988908f287:app.py:generic-api-key:17

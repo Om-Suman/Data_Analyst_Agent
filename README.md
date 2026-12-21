@@ -210,9 +210,13 @@ Dataset and document fields are untrusted. AI requests can send schema, aggregat
 
 ### Azure production setup
 
+Run `./deployment/Prepare-Azure.ps1 -WhatIf` from PowerShell 7 to inspect the plan. It reads existing resource names and login settings. The separate [rollout guide](deployment/README.md) covers initial provisioning, staging, and cutover. A CI run on a security branch cannot deploy.
+
+Production checks every upload via a ClamAV sidecar on loopback before parsing. A scanner failure returns HTTP 503. Local development can opt in with `SCAN_UPLOADS=1` when a local clamd instance is available. The sidecar supports uploads up to 100 MiB. Keep its stream limit aligned with the API limit.
+
 1. Enable Container Apps built-in authentication with Microsoft Entra ID and require authentication for all paths. Restrict access to the intended users. The backend relies on the platform to verify and inject the principal header. Prevent direct access to the backend port outside the proxy.
 2. Enable the app's system-assigned identity and grant it Key Vault Secrets User access to the Groq secret and pull access to the registry. Configure the registry to use managed identity. Use a versionless Key Vault secret URI.
-3. Configure a GitHub OIDC federated credential for the production environment. Give the deployment identity only the required registry push and app update permissions. Set GitHub environment variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and `GROQ_KEY_VAULT_SECRET_URI`. Protect the production environment and main branch. After migration, revoke obsolete credentials and remove the previous GitHub secrets.
+3. Configure a GitHub OIDC federated credential for the production environment. Give the deployment identity only the required registry push and app update permissions. Set GitHub environment variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_APP_CONTAINER` and `GROQ_KEY_VAULT_SECRET_URI`. Protect the production environment and main branch. After migration, revoke obsolete credentials and remove the previous GitHub secrets.
 4. The workflow scans for secrets, audits packages, checks Python code and the container, and runs tests without network access. Only a verified main image proceeds to Azure. The workflow checks authentication, configures the Key Vault reference, and sets `REQUIRE_AZURE_AUTH=1`. Verify a sample upload, a chart and session reset on a staging revision before production rollout.
 
 ---

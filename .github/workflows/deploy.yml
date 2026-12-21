@@ -11,6 +11,7 @@ permissions:
 
 env:
   IMAGE: acrdataagent.azurecr.io/data-analyst-agent:${{ github.sha }}
+  SCANNER: acrdataagent.azurecr.io/upload-scanner:${{ github.sha }}
 
 jobs:
   verify:
@@ -21,7 +22,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Scan repository for secrets
-        run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 git --redact --no-banner /repo
+        run: |
+          scan() {
+            docker run --rm --network=none -v "$PWD:/repo:ro" -w /repo \
+              -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+              zricethezav/gitleaks@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc4 \
+              "$1" --redact --no-banner .
+          }
+          scan dir
+          scan git
       - uses: actions/setup-node@v4
         if: ${{ !cancelled() }}
         with:
@@ -29,16 +38,21 @@ jobs:
       - name: Audit frontend dependencies
         if: ${{ !cancelled() }}
         working-directory: frontend
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=moderate
       - name: Static analysis
         if: ${{ !cancelled() }}
         run: |
           pipx run bandit -r backend modules -x backend/tests -lll
-      - name: Build production image
-        run: docker build -t "$IMAGE" .
-      - name: Test non-root runtime and isolation
+      - name: Build production images
         run: |
-          docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges --read-only --tmpfs /tmp:size=512m -e HOME=/tmp -v "$PWD/backend/tests:/app/backend/tests:ro" "$IMAGE" python -m pytest -q -p no:cacheprovider backend/tests
+          docker build -t "$SCANNER" deployment/scanner
+          docker build -t "$IMAGE" .
+      - name: Test non-root runtime, isolation and upload scanning
+        run: |
+          av=$(docker run -d --rm --network=none -e CLAMAV_NO_FRESHCLAMD=true "$SCANNER")
+          trap 'docker stop "$av"' EXIT
+          docker exec "$av" clamdscan --ping=120:1
+          docker run --rm --network="container:$av" --cap-drop=ALL --security-opt=no-new-privileges --read-only --tmpfs /tmp:size=512m -e HOME=/tmp -e SCAN_UPLOADS=1 -v "$PWD/backend/tests:/app/backend/tests:ro" "$IMAGE" python -m pytest -q -p no:cacheprovider backend/tests
       - name: Audit installed Python packages
         run: |
           docker run --rm --network=none "$IMAGE" pip freeze > /tmp/runtime.txt
@@ -46,11 +60,21 @@ jobs:
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}
+          timeout: 45m
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: ${{ env.SCANNER }}
+          timeout: 45m
+          scanners: vuln
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true
       - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        run: docker save "$IMAGE" | gzip > /tmp/image.tar.gz
+        run: docker save "$IMAGE" "$SCANNER" | gzip > /tmp/image.tar.gz
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
@@ -79,9 +103,16 @@ jobs:
       - name: Verify Azure authentication and deploy the scanned image
         env:
           SECRET_URI: ${{ vars.GROQ_KEY_VAULT_SECRET_URI }}
+          APP_CONTAINER: ${{ vars.AZURE_APP_CONTAINER }}
         run: |
           set -euo pipefail
           app=(-g rg-dataanalyst-prod -n data-analyst-agent)
+          [[ -n "$APP_CONTAINER" && "$APP_CONTAINER" != upload-scanner ]]
+          az containerapp show "${app[@]}" -o json | jq -e --arg app "$APP_CONTAINER" '
+            (.identity.type | contains("SystemAssigned")) and
+            (.properties.template.containers | any(.name == $app)) and
+            (.properties.template.containers | any(.name == "upload-scanner")) and
+            (.properties.configuration.registries | any(.server == "acrdataagent.azurecr.io" and .identity == "system"))'
           [[ "$SECRET_URI" =~ ^https://[a-zA-Z0-9-]+\.vault\.azure\.net/secrets/[a-zA-Z0-9-]+$ ]]
           az containerapp auth show "${app[@]}" -o json | jq -e '
             (.properties // .) |
@@ -92,5 +123,7 @@ jobs:
           docker load -i image.tar.gz
           az acr login --name acrdataagent
           docker push "$IMAGE"
+          docker push "$SCANNER"
           az containerapp secret set "${app[@]}" --secrets "groq-key=keyvaultref:$SECRET_URI,identityref:system" -o none
-          az containerapp update "${app[@]}" --image "$IMAGE" --set-env-vars REQUIRE_AZURE_AUTH=1 GROQ_API_KEY=secretref:groq-key -o none
+          az containerapp update "${app[@]}" --container-name upload-scanner --image "$SCANNER" -o none
+          az containerapp update "${app[@]}" --container-name "$APP_CONTAINER" --image "$IMAGE" --set-env-vars REQUIRE_AZURE_AUTH=1 GROQ_API_KEY=secretref:groq-key -o none

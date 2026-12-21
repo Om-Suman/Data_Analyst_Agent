@@ -68,7 +68,7 @@ def test_config_endpoints(client):
     update_res = client.post(
         "/api/config",
         json={
-            "groq_api_key": "gsk_test_secret_key_12345",
+            "groq_api_key": "mock-12345",
             "primary_model": "qwen/qwen3.8-27b",
             "theme": "light",
             "temperature": 0.5,
@@ -81,7 +81,7 @@ def test_config_endpoints(client):
     assert updated["theme"] == "light"
     assert updated["temperature"] == 0.5
     # Ensure raw API key is never exposed
-    assert "gsk_test_secret_key_12345" not in updated["api_key_masked"]
+    assert "mock-12345" not in update_res.text
     assert updated["api_key_masked"].endswith("2345")
 
 

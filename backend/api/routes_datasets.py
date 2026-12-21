@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFil
 from fastapi.responses import StreamingResponse
 
 from backend.api.deps import get_current_session
+from backend.services.upload_security import ScannerUnavailable
 from backend.session.state import SessionState
 from backend.schemas.dataset import (
     DatasetItem,
@@ -59,6 +60,8 @@ async def upload_files(
     MAX_UPLOAD_SIZE = int(os.environ.get("MAX_UPLOAD_SIZE_MB", 100)) * 1024 * 1024
     if len(files) > 10:
         raise HTTPException(413, "Upload at most ten files.")
+    if sum(file.size or 0 for file in files) > MAX_UPLOAD_SIZE:
+        raise HTTPException(413, "Upload exceeds the combined size limit.")
     remaining = MAX_UPLOAD_SIZE
     for file in files:
         try:
@@ -71,6 +74,8 @@ async def upload_files(
                 raise ValueError("Invalid filename")
             res = await run_in_threadpool(process_and_register_file, session, filename, content)
             results.append(res)
+        except ScannerUnavailable:
+            raise HTTPException(503, "Upload scanner unavailable. Retry shortly.") from None
         except HTTPException:
             raise
         except Exception as exc:

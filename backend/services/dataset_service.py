@@ -10,6 +10,7 @@ import pandas as pd
 from backend.session.state import SessionState
 from modules.ingestion import compute_metadata
 from modules.jobs import run_job, unpack_frame
+from backend.services.upload_security import scan_upload
 
 
 def to_json_compatible(obj: Any) -> Any:
@@ -104,6 +105,7 @@ def process_and_register_file(
     filename: str,
     file_bytes: bytes,
 ) -> dict[str, Any]:
+    scan_upload(file_bytes)
     try:
         parsed = run_job({"operation": "upload", "name": filename,
                           "content": base64.b64encode(file_bytes).decode()})
